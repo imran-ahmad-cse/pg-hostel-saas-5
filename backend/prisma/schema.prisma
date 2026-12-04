@@ -1,0 +1,592 @@
+// Database: MySQL. Money is stored as integer paise (never float).
+// Long text columns use @db.Text because MySQL VARCHAR defaults to 191 characters.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String    @id @default(cuid())
+  name         String
+  email        String    @unique
+  phone        String?
+  passwordHash String
+  role         String // SUPER_ADMIN | OWNER | MANAGER | TENANT
+  status       String    @default("ACTIVE") // ACTIVE | PENDING | SUSPENDED
+  ownerId      String? // for MANAGER / TENANT: the owner they belong to
+  failedLogins Int       @default(0)
+  lockedUntil  DateTime?
+  notifyEmail     Boolean @default(true)
+  notifyWhatsapp  Boolean @default(false)
+  permissions     String? @db.Text // managers only: JSON array of granted feature keys
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  refreshTokens RefreshToken[]
+  memberships   PropertyMember[]
+  properties    Property[]       @relation("OwnerProps")
+  tenant        Tenant?
+  notifications Notification[]
+  subscriptions Subscription[]
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Property {
+  id           String    @id @default(cuid())
+  ownerId      String
+  name         String
+  address      String @db.Text
+  city         String
+  state        String
+  pin          String
+  contactPhone String?
+  description  String? @db.Text
+  amenities    String? @db.Text // comma separated
+  listed       Boolean   @default(true) // shown on the public site
+  lateFeeFlatPaise Int   @default(0) // automatic one-time late fee on overdue rent (0 = off)
+  messRatePaise    Int   @default(0) // price per booked meal for monthly mess charges
+  createdAt    DateTime  @default(now())
+  deletedAt    DateTime?
+
+  owner        User             @relation("OwnerProps", fields: [ownerId], references: [id])
+  members      PropertyMember[]
+  rooms        Room[]
+  tenants      Tenant[]
+  invoices     Invoice[]
+  meters       Meter[]
+  bills        ElectricityBill[]
+  complaints   Complaint[]
+  visitors     Visitor[]
+  leaves       LeaveRequest[]
+  menus        FoodMenu[]
+  mealBookings MealBooking[]
+  staff        Staff[]
+  expenses     Expense[]
+  bookings     Booking[]
+  attachments  Attachment[]
+  feedback     MealFeedback[]
+
+  @@index([ownerId])
+}
+
+model PropertyMember {
+  id         String   @id @default(cuid())
+  userId     String
+  propertyId String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, propertyId])
+}
+
+model Room {
+  id           String   @id @default(cuid())
+  propertyId   String
+  number       String
+  type         String // SINGLE | DOUBLE | TRIPLE | DORM
+  capacity     Int
+  rentPaise    Int
+  depositPaise Int
+  ac           Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  property     Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  beds         Bed[]
+  meters       Meter[]
+  bookings     Booking[]
+
+  @@unique([propertyId, number])
+}
+
+model Bed {
+  id          String          @id @default(cuid())
+  roomId      String
+  label       String
+  status      String          @default("AVAILABLE") // AVAILABLE | OCCUPIED | RESERVED | MAINTENANCE | BLOCKED
+  room        Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  tenant      Tenant?
+  allocations BedAllocation[]
+
+  @@unique([roomId, label])
+}
+
+model Tenant {
+  id           String    @id @default(cuid())
+  propertyId   String
+  userId       String?   @unique
+  bedId        String?   @unique
+  name         String
+  phone        String
+  email        String?
+  joiningDate  DateTime
+  rentPaise    Int
+  depositPaise Int
+  status       String    @default("ACTIVE") // ACTIVE | PENDING | NOTICE_PERIOD | CHECKED_OUT | SUSPENDED
+  checkoutDate DateTime?
+  idType       String?
+  idLast4      String? // only the last 4 characters of the government ID are stored
+  guardianName  String?
+  guardianPhone String?
+  createdAt    DateTime  @default(now())
+
+  property    Property        @relation(fields: [propertyId], references: [id])
+  user        User?           @relation(fields: [userId], references: [id])
+  bed         Bed?            @relation(fields: [bedId], references: [id])
+  allocations BedAllocation[]
+  invoices    Invoice[]
+  bills       ElectricityBill[]
+  deposits    DepositTransaction[]
+  documents   TenantDocument[]
+  complaints  Complaint[]
+  visitors    Visitor[]
+  leaves      LeaveRequest[]
+  mealBookings MealBooking[]
+  feedback    MealFeedback[]
+
+  @@index([propertyId, status])
+}
+
+model BedAllocation {
+  id        String    @id @default(cuid())
+  tenantId  String
+  bedId     String
+  startDate DateTime  @default(now())
+  endDate   DateTime?
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  bed       Bed       @relation(fields: [bedId], references: [id])
+
+  @@index([tenantId])
+}
+
+model Invoice {
+  id          String    @id @default(cuid())
+  number      String    @unique
+  tenantId    String
+  propertyId  String
+  kind        String    @default("RENT") // RENT | MESS
+  period      String // YYYY-MM
+  dueDate     DateTime
+  amountPaise Int // current payable total = base + late fees - discounts (see InvoiceAdjustment)
+  paidPaise   Int       @default(0)
+  status      String    @default("UNPAID") // UNPAID | PARTIAL | PAID | CANCELLED (OVERDUE is derived)
+  createdAt   DateTime  @default(now())
+  tenant      Tenant    @relation(fields: [tenantId], references: [id])
+  property    Property  @relation(fields: [propertyId], references: [id])
+  payments    Payment[]
+  adjustments InvoiceAdjustment[]
+
+  @@unique([tenantId, period, kind])
+  @@index([propertyId, period])
+}
+
+// Payments are immutable: never updated or deleted.
+model Payment {
+  id           String   @id @default(cuid())
+  invoiceId    String
+  amountPaise  Int
+  method       String // CASH | UPI | BANK_TRANSFER
+  reference    String?
+  recordedById String
+  createdAt    DateTime @default(now())
+  invoice      Invoice  @relation(fields: [invoiceId], references: [id])
+
+  @@index([invoiceId])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  action    String
+  entity    String
+  entityId  String?
+  meta      String? @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+}
+
+// ---------------- Electricity ----------------
+model Meter {
+  id             String   @id @default(cuid())
+  propertyId     String
+  roomId         String?
+  number         String
+  type           String   @default("ROOM") // ROOM | SHARED
+  sharedRoomIds  String? @db.Text // JSON array of room ids sharing a SHARED meter; empty = whole property
+  installDate    DateTime
+  initialReading Float
+  status         String   @default("ACTIVE")
+  createdAt      DateTime @default(now())
+  property       Property @relation(fields: [propertyId], references: [id])
+  room           Room?    @relation(fields: [roomId], references: [id])
+  readings       MeterReading[]
+
+  @@unique([propertyId, number])
+}
+
+model MeterReading {
+  id               String   @id @default(cuid())
+  meterId          String
+  period           String
+  readingDate      DateTime
+  previousReading  Float
+  currentReading   Float
+  units            Float
+  ratePaise        Int // rate per unit in paise, frozen at reading time
+  fixedPaise       Int      @default(0)
+  additionalPaise  Int      @default(0)
+  totalPaise       Int
+  recordedById     String
+  correctionReason String? @db.Text
+  photoStorage     String?
+  photoRef         String? @db.Text
+  photoMime        String?
+  createdAt        DateTime @default(now())
+  meter            Meter    @relation(fields: [meterId], references: [id])
+  bills            ElectricityBill[]
+
+  @@unique([meterId, period])
+}
+
+model ElectricityBill {
+  id          String   @id @default(cuid())
+  number      String   @unique
+  readingId   String
+  tenantId    String
+  propertyId  String
+  period      String
+  dueDate     DateTime
+  amountPaise Int
+  paidPaise   Int      @default(0)
+  status      String   @default("UNPAID")
+  createdAt   DateTime @default(now())
+  reading     MeterReading @relation(fields: [readingId], references: [id])
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  property    Property @relation(fields: [propertyId], references: [id])
+  payments    BillPayment[]
+
+  @@unique([readingId, tenantId])
+  @@index([propertyId, period])
+}
+
+model BillPayment {
+  id           String   @id @default(cuid())
+  billId       String
+  amountPaise  Int
+  method       String
+  reference    String?
+  recordedById String
+  createdAt    DateTime @default(now())
+  bill         ElectricityBill @relation(fields: [billId], references: [id])
+}
+
+// ---------------- Deposits (immutable ledger) ----------------
+model DepositTransaction {
+  id           String   @id @default(cuid())
+  tenantId     String
+  type         String // COLLECTED | DEDUCTION | REFUND
+  amountPaise  Int
+  reason       String? @db.Text
+  method       String?
+  reference    String?
+  recordedById String
+  createdAt    DateTime @default(now())
+  tenant       Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+}
+
+// ---------------- Operations ----------------
+model Staff {
+  id          String   @id @default(cuid())
+  propertyId  String
+  name        String
+  phone       String?
+  role        String
+  salaryPaise Int
+  joiningDate DateTime
+  status      String   @default("ACTIVE")
+  createdAt   DateTime @default(now())
+  property    Property @relation(fields: [propertyId], references: [id])
+  complaints  Complaint[]
+  attendance  StaffAttendance[]
+}
+
+model Complaint {
+  id              String   @id @default(cuid())
+  propertyId      String
+  tenantId        String
+  category        String // PLUMBING | ELECTRICITY | CLEANING | WIFI | FURNITURE | OTHER
+  title           String
+  description     String @db.Text
+  priority        String   @default("MEDIUM")
+  status          String   @default("OPEN") // OPEN | ASSIGNED | IN_PROGRESS | RESOLVED | REJECTED
+  assigneeId      String?
+  resolutionNotes String? @db.Text
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  property        Property @relation(fields: [propertyId], references: [id])
+  tenant          Tenant   @relation(fields: [tenantId], references: [id])
+  assignee        Staff?   @relation(fields: [assigneeId], references: [id])
+
+  @@index([propertyId, status])
+}
+
+model Visitor {
+  id         String    @id @default(cuid())
+  propertyId String
+  tenantId   String
+  name       String
+  phone      String
+  purpose    String @db.Text
+  status     String    @default("PENDING") // PENDING | APPROVED | REJECTED | CHECKED_IN | CHECKED_OUT
+  entryAt    DateTime?
+  exitAt     DateTime?
+  qrCode     String?   @unique // pass code shown as a QR to the guest
+  createdAt  DateTime  @default(now())
+  property   Property  @relation(fields: [propertyId], references: [id])
+  tenant     Tenant    @relation(fields: [tenantId], references: [id])
+}
+
+model LeaveRequest {
+  id               String   @id @default(cuid())
+  propertyId       String
+  tenantId         String
+  fromDate         DateTime
+  toDate           DateTime
+  reason           String @db.Text
+  emergencyContact String
+  status           String   @default("PENDING") // PENDING | APPROVED | REJECTED
+  remarks          String? @db.Text
+  createdAt        DateTime @default(now())
+  property         Property @relation(fields: [propertyId], references: [id])
+  tenant           Tenant   @relation(fields: [tenantId], references: [id])
+}
+
+model FoodMenu {
+  id         String   @id @default(cuid())
+  propertyId String
+  dayOfWeek  Int // 0 = Sunday
+  meal       String // BREAKFAST | LUNCH | DINNER
+  items      String @db.Text
+  veg        Boolean  @default(true)
+  property   Property @relation(fields: [propertyId], references: [id])
+
+  @@unique([propertyId, dayOfWeek, meal])
+}
+
+model MealBooking {
+  id         String   @id @default(cuid())
+  propertyId String
+  tenantId   String
+  date       String // YYYY-MM-DD
+  meal       String
+  status     String   @default("BOOKED") // BOOKED | CANCELLED
+  property   Property @relation(fields: [propertyId], references: [id])
+  tenant     Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, date, meal])
+}
+
+model Expense {
+  id          String   @id @default(cuid())
+  propertyId  String
+  category    String
+  amountPaise Int
+  date        DateTime
+  method      String
+  note        String? @db.Text
+  createdById String
+  createdAt   DateTime @default(now())
+  property    Property @relation(fields: [propertyId], references: [id])
+
+  @@index([propertyId, date])
+}
+
+// ---------------- KYC documents (private storage) ----------------
+model TenantDocument {
+  id           String   @id @default(cuid())
+  tenantId     String
+  docType      String
+  filename     String
+  mime         String
+  size         Int
+  storage      String // LOCAL | CLOUDINARY
+  ref          String @db.Text
+  uploadedById String
+  createdAt    DateTime @default(now())
+  tenant       Tenant   @relation(fields: [tenantId], references: [id])
+}
+
+// ---------------- Public bookings ----------------
+model Booking {
+  id         String   @id @default(cuid())
+  propertyId String
+  roomId     String?
+  bedId      String?
+  name       String
+  phone      String
+  email      String?
+  moveInDate DateTime
+  message    String? @db.Text
+  status     String   @default("NEW") // NEW | CONTACTED | CONFIRMED | CANCELLED
+  createdAt  DateTime @default(now())
+  property   Property @relation(fields: [propertyId], references: [id])
+  room       Room?    @relation(fields: [roomId], references: [id])
+}
+
+// ---------------- Notifications ----------------
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  title     String
+  body      String @db.Text
+  readAt    DateTime?
+  dedupeKey String?   @unique
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+}
+
+model NotificationLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  channel   String // EMAIL | WHATSAPP
+  recipient String?
+  subject   String? @db.Text
+  status    String // SENT | FAILED | DISABLED
+  error     String? @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ---------------- SaaS subscriptions ----------------
+model SubscriptionPlan {
+  id            String   @id @default(cuid())
+  code          String   @unique // FREE | BASIC | PRO | ENTERPRISE
+  name          String
+  pricePaise    Int
+  durationDays  Int      @default(30)
+  maxProperties Int
+  maxBeds       Int
+  features      String @db.Text // JSON array of feature flags
+  trialDays     Int      @default(0)
+  graceDays     Int      @default(7)
+  active        Boolean  @default(true)
+  subscriptions Subscription[]
+}
+
+model Subscription {
+  id        String    @id @default(cuid())
+  ownerId   String
+  planId    String
+  status    String    @default("ACTIVE") // ACTIVE | CANCELLED
+  isTrial   Boolean   @default(false)
+  startDate DateTime  @default(now())
+  endDate   DateTime?
+  createdAt DateTime  @default(now())
+  owner     User      @relation(fields: [ownerId], references: [id])
+  plan      SubscriptionPlan @relation(fields: [planId], references: [id])
+
+  @@index([ownerId])
+}
+
+model SubscriptionPayment {
+  id               String    @id @default(cuid())
+  ownerId          String
+  planId           String
+  amountPaise      Int
+  status           String    @default("CREATED") // CREATED | PAID | FAILED
+  gatewayOrderId   String?   @unique
+  gatewayPaymentId String?   @unique
+  createdAt        DateTime  @default(now())
+  paidAt           DateTime?
+
+  @@index([ownerId])
+}
+
+// ---------------- Adjustments, attendance, feedback, photos, password reset ----------------
+model InvoiceAdjustment {
+  id          String   @id @default(cuid())
+  invoiceId   String
+  type        String // LATE_FEE | DISCOUNT
+  amountPaise Int
+  reason      String   @db.Text
+  auto        Boolean  @default(false)
+  createdById String?
+  createdAt   DateTime @default(now())
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id])
+
+  @@index([invoiceId])
+}
+
+model StaffAttendance {
+  id      String  @id @default(cuid())
+  staffId String
+  date    String // YYYY-MM-DD
+  status  String // PRESENT | ABSENT | HALF_DAY | LEAVE
+  note    String? @db.Text
+  staff   Staff   @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@unique([staffId, date])
+}
+
+model MealFeedback {
+  id         String   @id @default(cuid())
+  propertyId String
+  tenantId   String
+  date       String
+  meal       String
+  rating     Int // 1-5
+  comment    String?  @db.Text
+  createdAt  DateTime @default(now())
+  property   Property @relation(fields: [propertyId], references: [id])
+  tenant     Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, date, meal])
+}
+
+// Photos and receipts. kind: PROPERTY | COMPLAINT | EXPENSE
+model Attachment {
+  id           String   @id @default(cuid())
+  kind         String
+  entityId     String
+  propertyId   String
+  filename     String
+  mime         String
+  size         Int
+  storage      String
+  ref          String   @db.Text
+  uploadedById String
+  createdAt    DateTime @default(now())
+  property     Property @relation(fields: [propertyId], references: [id])
+
+  @@index([kind, entityId])
+}
+
+model PasswordReset {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
