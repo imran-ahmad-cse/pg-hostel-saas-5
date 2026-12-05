@@ -32,13 +32,10 @@ export default function Dashboard() {
     return (
       <>
         <PageHeader title={`Hi ${t.name.split(' ')[0]}`} sub={`${t.property} · Room ${t.room ?? '-'} · Bed ${t.bed ?? '-'}`} />
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-3">
           <Stat label="Pending rent" value={inr(d.outstandingPaise)} tone={d.outstandingPaise ? 'red' : undefined} />
           <Stat label="Next due date" value={d.nextDue ? date(d.nextDue.dueDate) : 'All clear'} hint={d.nextDue ? `${monthLabel(d.nextDue.period)} · ${inr(d.nextDue.balancePaise)}` : undefined} />
-          <Stat label="Monthly rent" value={inr(t.rentPaise)} hint={`Deposit agreed ${inr(t.depositPaise)}`} />
-          <Stat label="Electricity due" value={inr(d.electricityDuePaise)} tone={d.electricityDuePaise ? 'red' : undefined} />
-          <Stat label="Deposit held for you" value={inr(d.depositHeldPaise)} />
-          <Stat label="Open complaints" value={d.openComplaints} />
+          <Stat label="Monthly rent" value={inr(t.rentPaise)} hint={`Deposit ${inr(t.depositPaise)}`} />
         </div>
         <div className="card mt-6">
           <h2 className="border-b border-line px-4 py-3 font-semibold">Recent payments</h2>
@@ -56,37 +53,29 @@ export default function Dashboard() {
   return (
     <>
       <PageHeader title={`Welcome, ${user!.name.split(' ')[0]}`} sub="Live numbers from your properties." />
-      {d.planWarning && <p className="mb-4 rounded-lg bg-brand-50 px-3 py-2 text-sm text-brand-700">{d.planWarning} <Link className="font-semibold underline" to="/subscription">Subscription</Link></p>}
       {d.properties === 0 ? <Empty title="No properties yet" hint="Add your first property from the Properties page." /> : (
         <>
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <Stat label="Occupancy" value={`${d.occupancyPct}%`} hint={`${d.occupiedBeds} of ${d.totalBeds} beds`} />
-            <Stat label="Available / reserved beds" value={`${d.availableBeds} / ${d.reservedBeds}`} />
+            <Stat label="Available beds" value={d.availableBeds} />
             <Stat label="Rent billed this month" value={inr(d.expectedPaise)} />
-            <Stat label="Rent collected (cash)" value={inr(d.collectedPaise)} />
-            <Stat label="Electricity collected" value={inr(d.electricityCollectedPaise)} />
-            <Stat label="Expenses this month" value={inr(d.expensesPaise)} />
-            <Stat label="Net operating income" value={inr(d.netOperatingPaise)} hint="cash in minus expenses" tone={d.netOperatingPaise < 0 ? 'red' : undefined} />
-            <Stat label="Rent receivable" value={inr(d.outstandingPaise)} />
-            <Stat label="Electricity receivable" value={inr(d.electricityReceivablePaise)} />
-            <Stat label="Overdue rent" value={inr(d.overduePaise)} tone={d.overduePaise ? 'red' : undefined} />
-            <Stat label="Deposits held (liability)" value={inr(d.depositLiabilityPaise)} hint="not income" />
+            <Stat label="Cash collected this month" value={inr(d.collectedPaise)} />
+            <Stat label="Receivable (all open)" value={inr(d.outstandingPaise)} />
+            <Stat label="Overdue" value={inr(d.overduePaise)} tone={d.overduePaise ? 'red' : undefined} />
             <Stat label="Active tenants" value={d.activeTenants} />
-            <Stat label="Open complaints" value={d.openComplaints} tone={d.openComplaints ? 'red' : undefined} />
-            <Stat label="New enquiries" value={d.newBookings} />
+            <Stat label="Properties" value={d.properties} />
           </div>
           <div className="mt-6 grid gap-4 lg:grid-cols-5">
             <div className="card p-4 lg:col-span-3">
-              <h2 className="mb-3 font-semibold">Rent collected vs expenses, last 6 months</h2>
+              <h2 className="mb-3 font-semibold">Cash collected, last 6 months</h2>
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={d.collections.map((c: any) => ({ m: monthLabel(c.month), v: c.paise / 100, e: c.expensePaise / 100 }))}>
+                  <BarChart data={d.collections.map((c: any) => ({ m: monthLabel(c.month), v: c.paise / 100 }))}>
                     <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--line))" vertical={false} />
                     <XAxis dataKey="m" tick={{ fill: 'rgb(var(--muted))', fontSize: 12 }} />
                     <YAxis tick={{ fill: 'rgb(var(--muted))', fontSize: 12 }} width={56} />
                     <Tooltip formatter={(v: number) => inr(v * 100)} contentStyle={{ background: 'rgb(var(--surface))', border: '1px solid rgb(var(--line))', borderRadius: 8 }} />
-                    <Bar dataKey="v" name="Rent collected" fill="rgb(var(--brand-600))" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="e" name="Expenses" fill="rgb(var(--muted))" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="v" fill="rgb(var(--brand-600))" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

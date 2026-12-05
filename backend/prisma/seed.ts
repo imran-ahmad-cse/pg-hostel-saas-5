@@ -1,32 +1,60 @@
-import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
 
-// Plans are data, editable by the Super Admin later. These are only starting values.
-const plans = [
-  { code: 'FREE', name: 'Free', pricePaise: 0, durationDays: 36500, maxProperties: 1, maxBeds: 20, features: ['bookings'], trialDays: 0 },
-  { code: 'BASIC', name: 'Basic', pricePaise: 49900, durationDays: 30, maxProperties: 2, maxBeds: 60, features: ['bookings', 'food', 'kyc'], trialDays: 14 },
-  { code: 'PRO', name: 'Pro', pricePaise: 149900, durationDays: 30, maxProperties: 10, maxBeds: 500, features: ['bookings', 'food', 'kyc', 'exports'], trialDays: 14 },
-  { code: 'ENTERPRISE', name: 'Enterprise', pricePaise: 499900, durationDays: 30, maxProperties: 100, maxBeds: 10000, features: ['bookings', 'food', 'kyc', 'exports'], trialDays: 30 },
-];
+const period = (offset = 0) => {
+  const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+async function upsertUser(email: string, name: string, role: string, password: string, extra: any = {}) {
+  const found = await prisma.user.findUnique({ where: { email } });
+  if (found) return found;
+  return prisma.user.create({ data: { email, name, role, passwordHash: await bcrypt.hash(password, 10), status: 'ACTIVE', ...extra } });
+}
 
 async function main() {
-  for (const p of plans) {
-    await prisma.subscriptionPlan.upsert({ where: { code: p.code }, update: {}, create: { ...p, features: JSON.stringify(p.features) } });
-  }
-  if ((await prisma.user.count({ where: { role: 'SUPER_ADMIN' } })) > 0) { console.log('Seed: plans ready, Super Admin already exists'); return; }
+  await upsertUser('admin@pgsaas.test', 'Platform Admin', 'SUPER_ADMIN', 'Admin@12345');
+  const owner = await upsertUser('owner@pgsaas.test', 'Anita Kapoor', 'OWNER', 'Owner@12345', { phone: '9810000001' });
+  const manager = await upsertUser('manager@pgsaas.test', 'Vikram Rao', 'MANAGER', 'Manager@12345', { ownerId: owner.id, phone: '9810000002' });
 
-  const email = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-  const password = process.env.ADMIN_PASSWORD || '';
-  const name = (process.env.ADMIN_NAME || 'Platform Admin').trim();
-  const fail = (msg: string) => { console.error(`\n[setup needed] ${msg}\n`); process.exit(1); };
-  if (!email || !password) fail('No Super Admin exists yet.\nOpen backend/.env, fill in ADMIN_EMAIL and ADMIN_PASSWORD (8+ characters with letters and numbers), then run the command again.\nOnly the Super Admin can create owner accounts, so this first account is required.');
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) fail('ADMIN_EMAIL in backend/.env is not a valid email address.');
-  if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) fail('ADMIN_PASSWORD must be at least 8 characters with letters and numbers.');
-  await prisma.user.create({ data: { email, name, role: 'SUPER_ADMIN', status: 'ACTIVE', passwordHash: await bcrypt.hash(password, 10) } });
-  console.log(`Seed: Super Admin created (${email}). You can now delete ADMIN_PASSWORD from backend/.env.`);
+  if (await prisma.property.findFirst({ where: { ownerId: owner.id } })) { console.log('Seed: demo data already present'); return; }
+
+  const p = await prisma.property.create({ data: { ownerId: owner.id, name: 'Sunrise PG for Men', address: '14, Shakti Nagar Main Road', city: 'Delhi', state: 'Delhi', pin: '110007', contactPhone: '9810000001', description: 'Demo property (development seed data)' } });
+  await prisma.propertyMember.create({ data: { userId: manager.id, propertyId: p.id } });
+
+  const defs = [['101', 'DOUBLE', 2, 650000, false], ['102', 'TRIPLE', 3, 500000, false], ['201', 'DOUBLE', 2, 800000, true], ['202', 'TRIPLE', 3, 550000, false], ['203', 'SINGLE', 1, 1000000, true]] as const;
+  const bedIds: Record<string, string> = {};
+  for (const [number, type, cap, rent, ac] of defs) {
+    const room = await prisma.room.create({ data: { propertyId: p.id, number, type, capacity: cap, rentPaise: rent, depositPaise: rent * 2, ac } });
+    for (let i = 0; i < cap; i++) {
+      const bed = await prisma.bed.create({ data: { roomId: room.id, label: String.fromCharCode(65 + i) } });
+      bedIds[`${number}${bed.label}`] = bed.id;
+    }
+  }
+
+  const tenantUser = await upsertUser('tenant@pgsaas.test', 'Rahul Sharma', 'TENANT', 'Tenant@12345', { ownerId: owner.id, phone: '9810000003' });
+  const joined = new Date(); joined.setMonth(joined.getMonth() - 2); joined.setDate(1);
+  const tenants = [
+    { key: '101A', name: 'Rahul Sharma', phone: '9810000003', userId: tenantUser.id, rent: 650000 },
+    { key: '101B', name: 'Amit Verma', phone: '9810000004', userId: null, rent: 650000 },
+    { key: '102A', name: 'Neha Singh', phone: '9810000005', userId: null, rent: 500000 },
+    { key: '201A', name: 'Karan Mehta', phone: '9810000006', userId: null, rent: 800000 },
+  ];
+  for (const t of tenants) {
+    const bedId = bedIds[t.key];
+    await prisma.bed.update({ where: { id: bedId }, data: { status: 'OCCUPIED' } });
+    const tenant = await prisma.tenant.create({ data: { propertyId: p.id, bedId, userId: t.userId, name: t.name, phone: t.phone, joiningDate: joined, rentPaise: t.rent, depositPaise: t.rent * 2 } });
+    await prisma.bedAllocation.create({ data: { tenantId: tenant.id, bedId, startDate: joined } });
+    for (const off of [-1, 0]) {
+      const per = period(off); const [y, m] = per.split('-').map(Number);
+      const paidInFull = off === -1 && t.name !== 'Karan Mehta';
+      const inv = await prisma.invoice.create({ data: { number: `INV-${y}${String(m).padStart(2, '0')}-${t.key}`, tenantId: tenant.id, propertyId: p.id, period: per, dueDate: new Date(Date.UTC(y, m - 1, 5, 18, 29)), amountPaise: t.rent, paidPaise: paidInFull ? t.rent : 0, status: paidInFull ? 'PAID' : 'UNPAID' } });
+      if (paidInFull) await prisma.payment.create({ data: { invoiceId: inv.id, amountPaise: t.rent, method: 'UPI', reference: 'SEED-UPI', recordedById: manager.id } });
+    }
+  }
+  console.log('Seed: demo owner, manager, tenant, property, rooms and invoices created');
 }
 
 main().catch((e) => { console.error(e); process.exit(1); }).finally(() => prisma.$disconnect());

@@ -8,7 +8,7 @@ const raw = (path: string, init: RequestInit) =>
   fetch('/api' + path, { credentials: 'include', headers: { 'Content-Type': 'application/json' }, ...init });
 
 let refreshing: Promise<boolean> | null = null;
-const NO_REFRESH = ['/auth/login', '/auth/refresh', '/auth/logout'];
+const NO_REFRESH = ['/auth/login', '/auth/refresh', '/auth/logout', '/auth/register'];
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const init: RequestInit = { method: opts.method || 'GET', body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined };

@@ -2,20 +2,11 @@
   "name": "pg-hostel-saas",
   "version": "0.1.0",
   "private": true,
-  "workspaces": [
-    "backend",
-    "frontend"
-  ],
+  "workspaces": ["backend", "frontend"],
   "scripts": {
     "dev": "concurrently -n api,web -c red,cyan \"npm run dev -w backend\" \"npm run dev -w frontend\"",
     "build": "npm run build -w frontend",
-    "reset-db": "npm run reset-db -w backend",
-    "test": "npm run test -w backend && npm run test -w frontend",
-    "test:e2e": "playwright test",
-    "create-admin": "npm run create-admin -w backend"
+    "reset-db": "npm run reset-db -w backend"
   },
-  "devDependencies": {
-    "concurrently": "^8.2.2",
-    "@playwright/test": "^1.46.0"
-  }
+  "devDependencies": { "concurrently": "^8.2.2" }
 }

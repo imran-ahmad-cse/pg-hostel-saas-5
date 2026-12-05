@@ -8,11 +8,10 @@ import { prisma } from '../lib/prisma';
 import { env } from '../lib/env';
 import { AppError, asyncHandler, audit, parse } from '../lib/http';
 import { authenticate } from '../middleware/auth';
-import { sendEmail } from '../lib/notify';
 
 const router = Router();
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
-const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false, skip: () => env.isTest, message: { error: 'Too many attempts. Try again in a few minutes.' } });
+const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Try again in a few minutes.' } });
 
 const cookieBase = { httpOnly: true, sameSite: 'lax' as const, secure: env.isProd };
 
@@ -24,7 +23,7 @@ async function issueSession(res: Response, user: { id: string; role: string }) {
   res.cookie('refresh_token', refresh, { ...cookieBase, path: '/api/auth', maxAge: 7 * 864e5 });
 }
 
-const publicUser = (u: any) => ({ id: u.id, name: u.name, email: u.email, role: u.role, phone: u.phone, ...(u.role === 'MANAGER' ? { permissions: (() => { try { return JSON.parse(u.permissions || '[]'); } catch { return []; } })() } : {}) });
+const publicUser = (u: any) => ({ id: u.id, name: u.name, email: u.email, role: u.role, phone: u.phone });
 
 const loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) });
 const passwordRule = z.string().min(8, 'Use at least 8 characters').regex(/[A-Za-z]/, 'Include a letter').regex(/[0-9]/, 'Include a number');
@@ -47,6 +46,21 @@ router.post('/login', loginLimiter, asyncHandler(async (req, res) => {
   await issueSession(res, user);
   await audit(prisma, user.id, 'LOGIN', 'User', user.id);
   res.json({ data: publicUser(user) });
+}));
+
+const registerSchema = z.object({
+  name: z.string().min(2).max(100), email: z.string().email(), phone: z.string().regex(/^[0-9+\- ]{10,15}$/, 'Enter a valid phone number').optional().or(z.literal('')),
+  password: passwordRule,
+});
+
+// Self-registration creates an OWNER in PENDING state; the Super Admin approves.
+router.post('/register', loginLimiter, asyncHandler(async (req, res) => {
+  const b = parse(registerSchema, req.body);
+  const email = b.email.toLowerCase();
+  if (await prisma.user.findUnique({ where: { email } })) throw new AppError(409, 'An account with this email already exists');
+  const u = await prisma.user.create({ data: { name: b.name, email, phone: b.phone || null, role: 'OWNER', status: 'PENDING', passwordHash: await bcrypt.hash(b.password, 10) } });
+  await audit(prisma, u.id, 'REGISTER_OWNER', 'User', u.id);
+  res.status(201).json({ data: { message: 'Registration received. You can sign in once the platform admin approves your account.' } });
 }));
 
 router.post('/refresh', asyncHandler(async (req, res) => {
@@ -85,34 +99,6 @@ router.post('/change-password', authenticate, asyncHandler(async (req, res) => {
   await audit(prisma, u!.id, 'CHANGE_PASSWORD', 'User', u!.id);
   await issueSession(res, u!);
   res.json({ data: { message: 'Password updated. Other devices have been signed out.' } });
-}));
-
-router.post('/forgot', loginLimiter, asyncHandler(async (req, res) => {
-  const { email } = parse(z.object({ email: z.string().email() }), req.body);
-  const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
-  if (user && user.status !== 'SUSPENDED') {
-    await prisma.passwordReset.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: new Date() } }); // older links stop working
-    const raw = crypto.randomBytes(32).toString('hex');
-    await prisma.passwordReset.create({ data: { userId: user.id, tokenHash: sha(raw), expiresAt: new Date(Date.now() + 60 * 60 * 1000) } });
-    const link = `${env.origin}/reset-password?token=${raw}`;
-    const result = await sendEmail(user.id, user.email, 'Reset your PG Manager password', `Hello ${user.name},\n\nUse this link within 1 hour to choose a new password:\n${link}\n\nIf you did not ask for this, ignore this email.`);
-    if (result !== 'SENT' && !env.isProd) console.log(`[dev] Email is not configured or failed (${result}). Reset link for ${user.email}: ${link}`);
-  }
-  // Same answer whether or not the account exists, so emails cannot be probed.
-  res.json({ data: { message: 'If that email is registered, a reset link has been sent. It is valid for 1 hour.' } });
-}));
-
-router.post('/reset', loginLimiter, asyncHandler(async (req, res) => {
-  const b = parse(z.object({ token: z.string().min(20), newPassword: passwordRule }), req.body);
-  const row = await prisma.passwordReset.findUnique({ where: { tokenHash: sha(b.token) } });
-  if (!row || row.usedAt || row.expiresAt < new Date()) throw new AppError(400, 'This reset link is invalid or has expired. Request a new one.');
-  await prisma.$transaction(async (tx) => {
-    await tx.user.update({ where: { id: row.userId }, data: { passwordHash: await bcrypt.hash(b.newPassword, 10), failedLogins: 0, lockedUntil: null } });
-    await tx.passwordReset.update({ where: { id: row.id }, data: { usedAt: new Date() } });
-    await tx.refreshToken.updateMany({ where: { userId: row.userId, revokedAt: null }, data: { revokedAt: new Date() } });
-    await audit(tx, row.userId, 'PASSWORD_RESET', 'User', row.userId);
-  });
-  res.json({ data: { message: 'Password updated. You can sign in now.' } });
 }));
 
 export default router;

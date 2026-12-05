@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, ReactNode } from 'react
 import { api } from '../lib/api';
 
 export type Role = 'SUPER_ADMIN' | 'OWNER' | 'MANAGER' | 'TENANT';
-export interface User { id: string; name: string; email: string; role: Role; phone?: string; permissions?: string[] }
+export interface User { id: string; name: string; email: string; role: Role; phone?: string }
 
 interface Ctx { user: User | null; loading: boolean; login: (e: string, p: string) => Promise<void>; logout: () => Promise<void> }
 const AuthCtx = createContext<Ctx>(null as any);
