@@ -1,11 +1,10 @@
-// Dev database: SQLite (zero setup). Money is stored as integer paise (never float).
-// To use MySQL: change provider to "mysql", set DATABASE_URL, run `prisma db push` (see docs/setup-guide.md).
+// PostgreSQL is used in development and production. Money is stored as integer paise.
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 

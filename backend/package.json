@@ -2,11 +2,15 @@
   "name": "backend",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
-    "dev": "node scripts/ensure-env.cjs && prisma generate && prisma db push --skip-generate && tsx prisma/seed.ts && tsx watch src/server.ts",
-    "start": "tsx src/server.ts",
-    "db:deploy": "prisma generate && prisma db push --skip-generate",
-    "reset-db": "node scripts/ensure-env.cjs && prisma db push --force-reset --skip-generate && tsx prisma/seed.ts"
+    "dev": "node scripts/ensure-env.cjs && prisma generate && prisma migrate dev && tsx watch src/server.ts",
+    "build": "prisma generate && tsc",
+    "start": "node dist/src/server.js",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@prisma/client": "5.22.0",

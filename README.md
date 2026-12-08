@@ -4,14 +4,14 @@ Phase 1–3 plus a working slice of Phase 4 (rent) from the master prompt. See "
 
 ## Run it
 
-Requires Node.js 18+ (20/22 recommended). No database to install: dev uses SQLite.
+Requires Node.js 22.x and PostgreSQL. Development and production use separate PostgreSQL databases; see [docs/setup-guide.md](docs/setup-guide.md).
 
 ```bash
 npm install
 npm run dev
 ```
 
-Then open **http://localhost:5173**. `npm run dev` auto-creates `backend/.env` (with a random JWT secret), creates the database, seeds demo data and starts both servers (API on :4000, web on :5173).
+Create a local database named `pg_saas` first. The backend dev command auto-creates `backend/.env` with a random JWT secret if needed, applies pending migrations to the configured local database, and starts both servers (API on :4000, web on :5173). To load demo accounts and data, run `npm run db:seed -w backend` explicitly.
 
 ## Logins (development seed data only)
 
@@ -24,7 +24,7 @@ Then open **http://localhost:5173**. `npm run dev` auto-creates `backend/.env` (
 
 The login page has one-click buttons that fill these in (visible in dev only). **Change or delete these accounts before any real deployment.** Use **Sign out** (top right) to log out. Change a password under **Account**.
 
-Reset all data: `npm run reset-db`.
+Never run development seed scripts against production. The destructive reset script has been removed; back up databases before any manual data operation.
 
 ## What is built
 
@@ -37,4 +37,4 @@ Reset all data: `npm run reset-db`.
 
 ## Not built yet (be aware)
 
-Electricity meters/billing, deposits ledger and refunds, complaints, visitors, leave, food, staff, expenses, full checkout inspection/settlement, PDF/Excel export, public booking site, notifications, subscriptions/plans, Razorpay/Cloudinary/Resend integrations (env names are reserved in `.env.example`; nothing is wired), KYC uploads, password reset email, automated tests, MySQL by default (see docs/setup-guide.md to switch). The code was syntax-checked but not run end to end in the environment that generated it, so expect to fix small issues on first run.
+Electricity meters/billing, deposits ledger and refunds, complaints, visitors, leave, food, staff, expenses, full checkout inspection/settlement, PDF/Excel export, public booking site, notifications, subscriptions/plans, Razorpay/Cloudinary/Resend integrations (env names are reserved in `.env.example`; nothing is wired), KYC uploads, password reset email, automated tests.

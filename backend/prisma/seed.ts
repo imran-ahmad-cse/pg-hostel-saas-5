@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
@@ -15,6 +16,10 @@ async function upsertUser(email: string, name: string, role: string, password: s
 }
 
 async function main() {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Demo seeding is disabled in production');
+  }
+
   await upsertUser('admin@pgsaas.test', 'Platform Admin', 'SUPER_ADMIN', 'Admin@12345');
   const owner = await upsertUser('owner@pgsaas.test', 'Anita Kapoor', 'OWNER', 'Owner@12345', { phone: '9810000001' });
   const manager = await upsertUser('manager@pgsaas.test', 'Vikram Rao', 'MANAGER', 'Manager@12345', { ownerId: owner.id, phone: '9810000002' });

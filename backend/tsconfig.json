@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022", "module": "CommonJS", "moduleResolution": "Node",
-    "esModuleInterop": true, "strict": false, "skipLibCheck": true, "outDir": "dist"
+    "esModuleInterop": true, "strict": false, "strictNullChecks": true, "skipLibCheck": true, "outDir": "dist"
   },
   "include": ["src", "prisma"]
 }

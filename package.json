@@ -2,11 +2,12 @@
   "name": "pg-hostel-saas",
   "version": "0.1.0",
   "private": true,
+  "engines": { "node": "22.x" },
   "workspaces": ["backend", "frontend"],
   "scripts": {
     "dev": "concurrently -n api,web -c red,cyan \"npm run dev -w backend\" \"npm run dev -w frontend\"",
-    "build": "npm run build -w frontend",
-    "reset-db": "npm run reset-db -w backend"
+    "build": "npm run build -w frontend && npm run build -w backend",
+    "start": "npm start -w backend"
   },
   "devDependencies": { "concurrently": "^8.2.2" }
 }
