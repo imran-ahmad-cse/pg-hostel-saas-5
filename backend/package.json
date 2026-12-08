@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "node scripts/ensure-env.cjs && prisma generate && prisma db push --skip-generate && tsx prisma/seed.ts && tsx watch src/server.ts",
     "start": "tsx src/server.ts",
+    "db:deploy": "prisma generate && prisma db push --skip-generate",
     "reset-db": "node scripts/ensure-env.cjs && prisma db push --force-reset --skip-generate && tsx prisma/seed.ts"
   },
   "dependencies": {
